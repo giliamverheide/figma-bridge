@@ -1,0 +1,8 @@
+#!/bin/sh
+S="$0"
+while [ -L "$S" ]; do D=$(dirname "$S"); S=$(readlink "$S"); case "$S" in /*) ;; *) S="$D/$S";; esac; done
+DIR=$(cd "$(dirname "$S")/.." && pwd)
+for B in "$FIGMA_BRIDGE_BUN" "$HOME/.bun/bin/bun" /opt/homebrew/bin/bun /usr/local/bin/bun; do
+  [ -n "$B" ] && [ -x "$B" ] && exec "$B" "$DIR/cli.mjs" audit "$@"
+done
+exec node "$DIR/cli.mjs" audit "$@"

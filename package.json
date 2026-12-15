@@ -1,0 +1,36 @@
+{
+  "name": "figma-bridge",
+  "version": "2.1.0",
+  "description": "High-speed local Figma Plugin API bridge for AI agents and scripts — zero MCP or REST API rate limits.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/giliamverheide/figma-bridge.git"
+  },
+  "bin": {
+    "figma-run": "./bin/figma-run",
+    "figma-png": "./bin/figma-png",
+    "figma-inspect": "./bin/figma-inspect",
+    "figma-audit": "./bin/figma-audit",
+    "figma-tokens": "./bin/figma-tokens",
+    "figma-components": "./bin/figma-components",
+    "figma-find": "./bin/figma-find",
+    "figma-bridge": "./bin/figma-bridge"
+  },
+  "scripts": {
+    "test": "node test/run-tests.mjs",
+    "relay": "bun relay.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "figma",
+    "figma-plugin",
+    "design-systems",
+    "ai-agents",
+    "cli",
+    "automation"
+  ]
+}

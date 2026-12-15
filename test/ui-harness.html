@@ -1,0 +1,56 @@
+<!doctype html>
+<!-- Plays Figma's main thread for plugin/ui.html: sandboxed iframe (origin "null"), as in Figma. -->
+<style>
+  body { font: 12px/1.4 -apple-system, sans-serif; padding: 16px; background: #2c2c2c; color: #ddd; }
+  iframe { border: 1px solid #444; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); background: #fff; }
+</style>
+<iframe id="ui" sandbox="allow-scripts" src="../plugin/ui.html" width="268" height="64"></iframe>
+<pre id="log"></pre>
+<script>
+  var frame = document.getElementById("ui");
+  var done = 3;
+  var hello = {
+    type: "hello",
+    version: "2.1.0",
+    allowed: true,
+    reason: "ready",
+    rootName: "My Design System",
+    fileKey: "MockDesignSystemKey123",
+    file: "MockDesignSystemKey123",
+    protectedIds: ["0:1", "10:20"],
+    fixedIds: [],
+    keepsExisting: true,
+    readOnly: false,
+    paused: false,
+    jobsDone: done,
+    avgMs: 14,
+    lastTouched: ["12:34", "12:35"],
+    guard: { protectedRoots: 2, proxyGuard: true },
+  };
+  function toUi(message) { frame.contentWindow.postMessage({ pluginMessage: message }, "*"); }
+  window.onmessage = function (event) {
+    var m = event.data && event.data.pluginMessage;
+    if (!m) return;
+    if (m.type === "ui-ready") {
+      toUi({ type: "state", hello: hello, lastError: "" });
+      toUi({ type: "activity", entry: { id: "j1", kind: "code", label: "build-dialog.js", ok: true, ms: 16, touched: ["12:34", "12:35"], at: Date.now() } });
+      toUi({ type: "activity", entry: { id: "j2", kind: "png", label: "png 4 node(s)", ok: true, ms: 210, touched: [], at: Date.now() - 4000 } });
+    } else if (m.type === "ui-resize") {
+      frame.width = m.width;
+      frame.height = m.height;
+    } else if (m.type === "ui-resolve-ids") {
+      toUi({ type: "resolved-ids", items: (m.ids || []).map(function (id) { return { id: id, name: "Protected " + id, type: "FRAME", fixed: false }; }) });
+    } else if (m.type === "ui-set-flag") {
+      hello[m.key] = m.value;
+      toUi({ type: "state", hello: hello, lastError: "" });
+    } else if (m.type === "ui-focus") {
+      document.getElementById("log").textContent += "focus " + JSON.stringify(m.ids) + "\n";
+    } else if (m.type === "job") {
+      done += 1;
+      hello.jobsDone = done;
+      document.getElementById("log").textContent += "job " + m.id + "\n";
+      toUi({ type: "result", id: m.id, ok: true, result: { echo: m.code, via: "browser ui.html" }, ms: 1, logs: [] });
+      toUi({ type: "state", hello: hello, lastError: "" });
+    }
+  };
+</script>

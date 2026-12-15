@@ -1,0 +1,10 @@
+{
+  "name": "My Design System",
+  "project": "web-app",
+  "aliases": ["ds"],
+  "default": false,
+  "fixedIds": [],
+  "protectedIds": ["0:1"],
+  "keepsExisting": true,
+  "readOnly": false
+}

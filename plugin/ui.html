@@ -1,0 +1,687 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --bg: var(--figma-color-bg, #ffffff);
+    --bg2: var(--figma-color-bg-secondary, #f5f5f5);
+    --bg-hover: var(--figma-color-bg-hover, #ebebeb);
+    --border: var(--figma-color-border, #e5e5e5);
+    --text: var(--figma-color-text, #1e1e1e);
+    --text2: var(--figma-color-text-secondary, #6e6e6e);
+    --brand: var(--figma-color-bg-brand, #0d99ff);
+    --danger: var(--figma-color-text-danger, #dc2626);
+    --ok: #16a34a;
+    --warn: #d97706;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    font: 11px/15px -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    overflow: hidden;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+  .shell { display: flex; flex-direction: column; height: 100%; }
+
+  /* Compact top bar (always visible, 64px) */
+  .bar {
+    padding: 8px 10px 7px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+  .left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+  .dot {
+    width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+    background: var(--danger);
+    transition: background 0.15s ease;
+  }
+  .dot.on { background: var(--ok); }
+  .dot.busy { background: var(--brand); animation: pulse 1s ease-in-out infinite; }
+  .dot.warn { background: var(--warn); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  .title {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    min-width: 0;
+  }
+  .sub {
+    color: var(--text2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    min-width: 0;
+  }
+  .sub.err { color: var(--danger); }
+  .actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+  .icon-btn {
+    border: none;
+    background: transparent;
+    color: var(--text2);
+    width: 22px; height: 22px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    font-size: 12px;
+    line-height: 1;
+  }
+  .icon-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
+  .icon-btn:disabled { opacity: 0.32; cursor: default; }
+  .icon-btn.active { color: var(--warn); background: rgba(217, 119, 6, 0.14); }
+  .pill {
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--bg2);
+    color: var(--text2);
+    flex-shrink: 0;
+  }
+  .pill.warn { background: rgba(217, 119, 6, 0.15); color: var(--warn); }
+  .pill.brand { background: rgba(13, 153, 255, 0.15); color: var(--brand); }
+  .pill.ok { background: rgba(22, 163, 74, 0.14); color: var(--ok); }
+  .pill.danger { background: rgba(220, 38, 38, 0.14); color: var(--danger); }
+
+  /* Expanded drawer */
+  .drawer {
+    display: none;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    border-top: 1px solid var(--border);
+  }
+  .expanded .drawer { display: flex; }
+
+  .banner {
+    display: none;
+    padding: 6px 10px;
+    background: rgba(217, 119, 6, 0.12);
+    color: var(--warn);
+    border-bottom: 1px solid var(--border);
+    font-size: 10.5px;
+  }
+  .banner.show { display: block; }
+
+  .tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+    padding: 0 8px;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .tab {
+    border: none;
+    background: transparent;
+    color: var(--text2);
+    font: inherit;
+    font-weight: 500;
+    padding: 7px 8px;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--text); border-bottom-color: var(--brand); font-weight: 600; }
+
+  .pane {
+    display: none;
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 10px 10px;
+    min-height: 0;
+  }
+  .pane.active { display: block; }
+
+  .empty { color: var(--text2); padding: 18px 4px; text-align: center; }
+
+  /* Activity items */
+  .job {
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--bg2);
+    margin-bottom: 6px;
+  }
+  .job-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .job-label { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .job-meta { color: var(--text2); font-size: 10px; flex-shrink: 0; }
+  .job-err { color: var(--danger); font-size: 10px; margin-top: 3px; word-break: break-word; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+  .chip {
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font: 10px/14px ui-monospace, SFMono-Regular, Menlo, monospace;
+    padding: 1px 5px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .chip:hover { border-color: var(--brand); color: var(--brand); }
+
+  /* Guard & Files controls */
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .toggle-row:last-of-type { border-bottom: none; }
+  .toggle-label { font-weight: 500; }
+  .toggle-hint { color: var(--text2); font-size: 10px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+  .btn {
+    border: 1px solid var(--border);
+    background: var(--bg2);
+    color: var(--text);
+    font: inherit;
+    font-weight: 500;
+    padding: 5px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+    text-align: center;
+  }
+  .btn:hover { background: var(--bg-hover); }
+  .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .btn.primary:hover { filter: brightness(0.95); }
+
+  .sec-title {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text2);
+    margin: 10px 0 5px;
+  }
+  .list-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 5px 7px;
+    border-radius: 5px;
+    background: var(--bg2);
+    margin-bottom: 4px;
+  }
+  .list-main { min-width: 0; flex: 1; cursor: pointer; }
+  .list-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list-id { color: var(--text2); font: 10px/13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .toast {
+    position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%);
+    background: var(--text); color: var(--bg);
+    padding: 4px 10px; border-radius: 5px; font-size: 10.5px;
+    opacity: 0; pointer-events: none; transition: opacity 0.15s ease;
+  }
+  .toast.show { opacity: 0.94; }
+</style>
+
+<div class="shell" id="shell">
+  <div class="bar">
+    <div class="row" id="summary">
+      <div class="left">
+        <span id="dot" class="dot"></span>
+        <span id="file" class="title">connecting…</span>
+        <span id="badges"></span>
+      </div>
+      <div class="actions">
+        <button class="icon-btn" id="btnJump" title="Jump to last AI edit" disabled>◎</button>
+        <button class="icon-btn" id="btnPause" title="Pause AI jobs in this file">⏸</button>
+        <button class="icon-btn" id="btnExpand" title="Expand details">▾</button>
+      </div>
+    </div>
+    <div class="row">
+      <span id="statusLine" class="sub">relay connecting…</span>
+      <span id="guardBadge" class="pill" title="Protected roots"></span>
+    </div>
+  </div>
+
+  <div class="drawer">
+    <div id="updateBanner" class="banner">Plugin update on disk — close &amp; rerun <b>Figma Bridge</b> to load v<span id="diskVer"></span>.</div>
+    <div class="tabs">
+      <button class="tab active" data-tab="activity">Activity</button>
+      <button class="tab" data-tab="guard">Guard</button>
+      <button class="tab" data-tab="files">Files (<span id="fileCount">0</span>)</button>
+    </div>
+
+    <div class="pane active" id="pane-activity">
+      <div id="activityList" class="empty">No jobs yet in this session.</div>
+    </div>
+
+    <div class="pane" id="pane-guard">
+      <div class="toggle-row">
+        <div>
+          <div class="toggle-label">Read-only mode</div>
+          <div class="toggle-hint">Block all AI writes; reads &amp; exports still work</div>
+        </div>
+        <input type="checkbox" id="chkReadOnly" />
+      </div>
+      <div class="toggle-row">
+        <div>
+          <div class="toggle-label">Protect existing nodes</div>
+          <div class="toggle-hint">Block deleting pre-existing nodes without --allow-remove</div>
+        </div>
+        <input type="checkbox" id="chkKeepExisting" />
+      </div>
+      <div class="btn-grid">
+        <button class="btn primary" id="btnProtectSel">+ Protect selection</button>
+        <button class="btn" id="btnProtectPage">+ Protect page</button>
+        <button class="btn" id="btnCopySel">Copy selection IDs</button>
+        <button class="btn" id="btnCopyKey">Copy file key</button>
+      </div>
+      <div class="sec-title">Protected nodes</div>
+      <div id="protectedList" class="empty">None protected yet.</div>
+    </div>
+
+    <div class="pane" id="pane-files">
+      <div id="filesList" class="empty">Waiting for relay…</div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+  var RELAY_URL = "ws://localhost:38651/plugin";
+  var COMPACT_SIZE = { width: 268, height: 64 };
+  var EXPANDED_SIZE = { width: 344, height: 390 };
+
+  var socket = null;
+  var reconnectDelay = 300;
+  var hello = null;
+  var lastError = "";
+  var statusInfo = { running: null, runningLabel: null, queued: 0, files: [], diskVersion: null };
+  var activity = [];
+  var resolvedProtected = [];
+  var expanded = false;
+  var activeTab = "activity";
+  var pendingSelectionAction = null;
+  var encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+
+  function $(id) { return document.getElementById(id); }
+
+  function showToast(msg) {
+    var t = $("toast");
+    t.textContent = msg;
+    t.className = "toast show";
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(function () { t.className = "toast"; }, 1800);
+  }
+
+  function copyText(text, okMsg) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      showToast(okMsg || "Copied");
+    } catch (e) {
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { showToast(okMsg || "Copied"); });
+    }
+  }
+
+  function postMain(msg) {
+    parent.postMessage({ pluginMessage: msg }, "*");
+  }
+
+  function sendJson(msg) {
+    if (socket && socket.readyState === 1) socket.send(JSON.stringify(msg));
+  }
+
+  // Binary WS frame format: [4-byte uint32 BE headerLen][UTF-8 JSON header][blob0][blob1]...
+  function sendResult(msg) {
+    if (!socket || socket.readyState !== 1) return;
+    if (!msg._blobs || !msg._blobs.length || !encoder) {
+      var clean = Object.assign({}, msg);
+      delete clean._blobs;
+      socket.send(JSON.stringify(clean));
+      return;
+    }
+    var blobs = msg._blobs;
+    var headerObj = Object.assign({}, msg);
+    delete headerObj._blobs;
+    headerObj._blobLengths = blobs.map(function (b) { return b.byteLength || b.length; });
+    var headerBytes = encoder.encode(JSON.stringify(headerObj));
+    var total = 4 + headerBytes.byteLength;
+    for (var i = 0; i < blobs.length; i += 1) total += blobs[i].byteLength || blobs[i].length;
+    var frame = new Uint8Array(total);
+    var view = new DataView(frame.buffer);
+    view.setUint32(0, headerBytes.byteLength, false);
+    frame.set(headerBytes, 4);
+    var offset = 4 + headerBytes.byteLength;
+    for (var j = 0; j < blobs.length; j += 1) {
+      var b = blobs[j] instanceof Uint8Array ? blobs[j] : new Uint8Array(blobs[j]);
+      frame.set(b, offset);
+      offset += b.byteLength;
+    }
+    socket.send(frame.buffer);
+  }
+
+  function escapeHtml(s) {
+    return String(s || "").replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function render() {
+    var isOpen = socket && socket.readyState === 1;
+    var isPaused = Boolean(hello && hello.paused);
+    var isRO = Boolean(hello && hello.readOnly);
+    var isRunning = Boolean(statusInfo.running);
+    var hasUpdate = Boolean(hello && statusInfo.diskVersion && statusInfo.diskVersion !== hello.version);
+
+    var dotClass = "dot";
+    if (isOpen) {
+      if (isRunning) dotClass += " busy";
+      else if (isPaused || isRO || (hello && !hello.allowed)) dotClass += " warn";
+      else dotClass += " on";
+    }
+    $("dot").className = dotClass;
+    $("file").textContent = hello ? (hello.rootName || hello.file || "Figma file") : "connecting…";
+
+    var badges = [];
+    if (isPaused) badges.push('<span class="pill warn">PAUSED</span>');
+    if (isRO) badges.push('<span class="pill warn">RO</span>');
+    if (hasUpdate) badges.push('<span class="pill brand" title="Reload plugin to upgrade">UPD</span>');
+    $("badges").innerHTML = badges.join(" ");
+
+    var statusText = "";
+    var isErr = false;
+    if (!isOpen) {
+      statusText = "relay offline · retrying…";
+    } else if (hello && hello.reason && hello.reason !== "ready") {
+      statusText = hello.reason + "…";
+    } else if (isRunning) {
+      statusText = "running " + (statusInfo.runningLabel || statusInfo.running) + (statusInfo.queued ? " (+" + statusInfo.queued + ")" : "");
+    } else if (isPaused) {
+      statusText = "paused" + (statusInfo.queued ? " · " + statusInfo.queued + " waiting" : "");
+    } else if (hello) {
+      var avg = hello.avgMs ? " · " + hello.avgMs + "ms avg" : "";
+      statusText = "ready · " + (hello.jobsDone || 0) + " jobs" + avg;
+    } else {
+      statusText = "connected";
+    }
+    $("statusLine").textContent = statusText;
+    $("statusLine").className = "sub" + (isErr ? " err" : "");
+    $("statusLine").title = lastError ? "Last error: " + lastError : statusText;
+
+    var pCount = hello && hello.protectedIds ? hello.protectedIds.length : 0;
+    $("guardBadge").textContent = pCount ? "🔒 " + pCount : (hello && hello.keepsExisting ? "🛡" : "open");
+    $("guardBadge").style.display = hello ? "" : "none";
+    $("guardBadge").title = pCount ? pCount + " protected root(s)" : (hello && hello.keepsExisting ? "Existing nodes protected from deletion" : "No protected nodes");
+
+    $("btnPause").textContent = isPaused ? "▶" : "⏸";
+    $("btnPause").title = isPaused ? "Resume AI jobs" : "Pause AI jobs in this file";
+    $("btnPause").className = "icon-btn" + (isPaused ? " active" : "");
+
+    var hasTouched = Boolean(hello && hello.lastTouched && hello.lastTouched.length);
+    $("btnJump").disabled = !hasTouched;
+    $("btnExpand").textContent = expanded ? "▴" : "▾";
+    $("btnExpand").title = expanded ? "Collapse" : "Expand details";
+    $("shell").className = expanded ? "shell expanded" : "shell";
+
+    $("updateBanner").className = hasUpdate ? "banner show" : "banner";
+    if (hasUpdate) $("diskVer").textContent = statusInfo.diskVersion;
+
+    if (hello) {
+      $("chkReadOnly").checked = isRO;
+      $("chkKeepExisting").checked = Boolean(hello.keepsExisting);
+    }
+    $("fileCount").textContent = String((statusInfo.files || []).length);
+
+    if (expanded) {
+      renderActivity();
+      renderProtected();
+      renderFiles();
+    }
+  }
+
+  function renderActivity() {
+    var box = $("activityList");
+    if (!activity.length) {
+      box.className = "empty";
+      box.textContent = "No jobs yet in this session.";
+      return;
+    }
+    box.className = "";
+    box.innerHTML = activity.map(function (item) {
+      var chips = (item.touched || []).slice(0, 6).map(function (id) {
+        return '<button class="chip" data-focus="' + escapeHtml(id) + '" title="Jump to ' + escapeHtml(id) + '">' + escapeHtml(id) + "</button>";
+      }).join("");
+      var badge = item.ok ? '<span class="pill ok">ok</span>' : '<span class="pill danger">err</span>';
+      return '<div class="job">'
+        + '<div class="job-head">' + badge + '<span class="job-label" title="' + escapeHtml(item.label) + '">' + escapeHtml(item.label) + '</span><span class="job-meta">' + item.ms + "ms</span></div>"
+        + (item.error ? '<div class="job-err">' + escapeHtml(item.error) + "</div>" : "")
+        + (chips ? '<div class="chips">' + chips + "</div>" : "")
+        + "</div>";
+    }).join("");
+  }
+
+  function renderProtected() {
+    var box = $("protectedList");
+    if (!resolvedProtected.length) {
+      box.className = "empty";
+      box.textContent = "No protected nodes. Select a frame and click + Protect selection.";
+      return;
+    }
+    box.className = "";
+    box.innerHTML = resolvedProtected.map(function (item) {
+      var removeBtn = item.fixed
+        ? '<span class="pill" title="Fixed built-in protection">fixed</span>'
+        : '<button class="icon-btn" data-unprotect="' + escapeHtml(item.id) + '" title="Unprotect">×</button>';
+      return '<div class="list-item">'
+        + '<div class="list-main" data-focus="' + escapeHtml(item.id) + '" title="Jump to node">'
+        + '<div class="list-name">' + escapeHtml(item.missing ? "(missing)" : item.name) + "</div>"
+        + '<div class="list-id">' + escapeHtml(item.id) + (item.type ? " · " + escapeHtml(item.type) : "") + "</div>"
+        + "</div>"
+        + removeBtn
+        + "</div>";
+    }).join("");
+  }
+
+  function renderFiles() {
+    var box = $("filesList");
+    var files = statusInfo.files || [];
+    if (!files.length) {
+      box.className = "empty";
+      box.textContent = "No files connected.";
+      return;
+    }
+    box.className = "";
+    box.innerHTML = files.map(function (f) {
+      var isSelf = hello && (f.key === hello.file || f.key === hello.fileKey);
+      var statePill = f.paused ? '<span class="pill warn">paused</span>' : (f.readOnly ? '<span class="pill warn">RO</span>' : (f.running ? '<span class="pill brand">busy</span>' : '<span class="pill ok">ready</span>'));
+      var projPill = f.project ? ' <span class="pill">' + escapeHtml(f.project) + "</span>" : "";
+      return '<div class="list-item">'
+        + '<div class="list-main">'
+        + '<div class="list-name">' + escapeHtml(f.name || f.key) + projPill + (isSelf ? ' <span class="pill">this tab</span>' : "") + "</div>"
+        + '<div class="list-id">' + escapeHtml(f.key) + (f.currentPage ? " · " + escapeHtml(f.currentPage) : "") + (f.queued ? " · " + f.queued + " queued" : "") + "</div>"
+        + "</div>"
+        + statePill
+        + "</div>";
+    }).join("");
+  }
+
+  function updateGuardConfig(patch) {
+    if (!hello) return;
+    sendJson({ type: "update-guard", file: hello.file, patch: patch });
+  }
+
+  // Event listeners
+  $("btnExpand").onclick = function () {
+    expanded = !expanded;
+    var size = expanded ? EXPANDED_SIZE : COMPACT_SIZE;
+    postMain({ type: "ui-resize", width: size.width, height: size.height });
+    if (expanded && hello && hello.protectedIds) postMain({ type: "ui-resolve-ids", ids: hello.protectedIds });
+    render();
+  };
+
+  $("btnPause").onclick = function () {
+    if (!hello) return;
+    var next = !hello.paused;
+    postMain({ type: "ui-set-flag", key: "paused", value: next });
+    updateGuardConfig({ paused: next });
+    showToast(next ? "Paused AI jobs" : "Resumed AI jobs");
+  };
+
+  $("btnJump").onclick = function () {
+    if (hello && hello.lastTouched && hello.lastTouched.length) {
+      postMain({ type: "ui-focus", ids: hello.lastTouched });
+    }
+  };
+
+  $("chkReadOnly").onchange = function (e) {
+    var val = Boolean(e.target.checked);
+    postMain({ type: "ui-set-flag", key: "readOnly", value: val });
+    updateGuardConfig({ readOnly: val });
+    showToast(val ? "Read-only enabled" : "Writes enabled");
+  };
+
+  $("chkKeepExisting").onchange = function (e) {
+    var val = Boolean(e.target.checked);
+    postMain({ type: "ui-set-flag", key: "keepsExisting", value: val });
+    updateGuardConfig({ keepsExisting: val });
+    showToast(val ? "Existing nodes protected" : "Allow removing existing");
+  };
+
+  $("btnProtectSel").onclick = function () {
+    pendingSelectionAction = "protect-sel";
+    postMain({ type: "ui-get-selection", requestId: "protect-sel" });
+  };
+  $("btnProtectPage").onclick = function () {
+    pendingSelectionAction = "protect-page";
+    postMain({ type: "ui-get-selection", requestId: "protect-page" });
+  };
+  $("btnCopySel").onclick = function () {
+    pendingSelectionAction = "copy-sel";
+    postMain({ type: "ui-get-selection", requestId: "copy-sel" });
+  };
+  $("btnCopyKey").onclick = function () {
+    if (!hello) return;
+    copyText(hello.fileKey || hello.file || "", "Copied file key");
+  };
+
+  document.querySelectorAll(".tab").forEach(function (btn) {
+    btn.onclick = function () {
+      activeTab = btn.getAttribute("data-tab");
+      document.querySelectorAll(".tab").forEach(function (b) { b.className = "tab" + (b === btn ? " active" : ""); });
+      document.querySelectorAll(".pane").forEach(function (p) { p.className = "pane" + (p.id === "pane-" + activeTab ? " active" : ""); });
+      if (activeTab === "guard" && hello && hello.protectedIds) postMain({ type: "ui-resolve-ids", ids: hello.protectedIds });
+      render();
+    };
+  });
+
+  document.addEventListener("click", function (e) {
+    var focusEl = e.target.closest("[data-focus]");
+    if (focusEl) {
+      postMain({ type: "ui-focus", ids: [focusEl.getAttribute("data-focus")] });
+      return;
+    }
+    var unpEl = e.target.closest("[data-unprotect]");
+    if (unpEl) {
+      var removeId = unpEl.getAttribute("data-unprotect");
+      updateGuardConfig({ removeProtectedIds: [removeId] });
+      showToast("Unprotected " + removeId);
+    }
+  });
+
+  // WebSocket bridge to local relay
+  function connect() {
+    try {
+      socket = new WebSocket(RELAY_URL);
+    } catch (error) {
+      setTimeout(connect, reconnectDelay);
+      reconnectDelay = Math.min(2000, Math.round(reconnectDelay * 1.6));
+      return;
+    }
+    socket.onopen = function () {
+      reconnectDelay = 300;
+      if (hello) sendJson(hello);
+      render();
+    };
+    socket.onmessage = function (event) {
+      var message;
+      try { message = JSON.parse(event.data); } catch (error) { return; }
+      if (message.type === "job") {
+        postMain(message);
+      } else if (message.type === "config") {
+        if (message.diskVersion) statusInfo.diskVersion = message.diskVersion;
+        postMain(message);
+        render();
+      } else if (message.type === "status") {
+        statusInfo.running = message.running || null;
+        statusInfo.runningLabel = message.runningLabel || null;
+        statusInfo.queued = message.queued || 0;
+        if (Array.isArray(message.files)) statusInfo.files = message.files;
+        if (message.diskVersion) statusInfo.diskVersion = message.diskVersion;
+        render();
+      }
+    };
+    socket.onclose = function () {
+      render();
+      var wait = reconnectDelay;
+      reconnectDelay = Math.min(2000, Math.round(reconnectDelay * 1.6));
+      setTimeout(connect, wait);
+    };
+    socket.onerror = function () {};
+  }
+
+  window.onmessage = function (event) {
+    var message = event.data && event.data.pluginMessage;
+    if (!message) return;
+    if (message.type === "state") {
+      var prevGuard = hello && hello.protectedIds ? hello.protectedIds.join(",") : "";
+      hello = message.hello;
+      lastError = message.lastError || "";
+      sendJson(hello);
+      if (expanded && hello.protectedIds && hello.protectedIds.join(",") !== prevGuard) {
+        postMain({ type: "ui-resolve-ids", ids: hello.protectedIds });
+      }
+      render();
+    } else if (message.type === "result") {
+      sendResult(message);
+    } else if (message.type === "activity") {
+      activity.unshift(message.entry);
+      if (activity.length > 30) activity.length = 30;
+      render();
+    } else if (message.type === "resolved-ids") {
+      resolvedProtected = message.items || [];
+      render();
+    } else if (message.type === "selection-info") {
+      var action = message.requestId || pendingSelectionAction;
+      pendingSelectionAction = null;
+      if (action === "protect-sel") {
+        if (!message.nodes || !message.nodes.length) { showToast("Select a node in Figma first"); return; }
+        var ids = message.nodes.map(function (n) { return n.id; });
+        updateGuardConfig({ addProtectedIds: ids });
+        showToast("Protected " + ids.length + " node(s)");
+      } else if (action === "protect-page") {
+        if (!message.page) return;
+        updateGuardConfig({ addProtectedIds: [message.page.id] });
+        showToast("Protected page " + message.page.name);
+      } else if (action === "copy-sel") {
+        if (!message.nodes || !message.nodes.length) {
+          if (message.page) copyText(message.page.id, "Copied current page ID");
+          else showToast("Nothing selected");
+          return;
+        }
+        copyText(message.nodes.map(function (n) { return n.id; }).join(" "), "Copied " + message.nodes.length + " ID(s)");
+      }
+    }
+  };
+
+  postMain({ type: "ui-ready" });
+  connect();
+  render();
+</script>

@@ -1,0 +1,13 @@
+# Runtime state (auth token, logs, PID, local file registry)
+state/
+
+# Per-file guard configs (contain private Figma file keys and node IDs)
+guard/*.json
+!guard/example.json
+
+# OS / editor / backups / dependencies
+.DS_Store
+*.bak
+*.bak-*
+node_modules/
+.no-mistakes/

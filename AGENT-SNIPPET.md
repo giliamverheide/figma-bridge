@@ -1,0 +1,15 @@
+Figma via local Figma Bridge (no MCP/REST call limits, works in any open Figma file):
+- Fast zero-code reads:
+  - `figma-inspect [file|page|selection|<node-id|figma-url>...] [--file ...] [--page <name|id>] [--depth 4] [--raw]`
+  - `figma-audit [page|selection|<node-id|figma-url>] [--file ...] [--page <name|id>] [--raw]`
+  - `figma-tokens [--file ...] [--search <q>] [--raw]`
+  - `figma-components [--file ...] [--search <q>] [--raw]`
+  - `figma-find [name] [--file ...] [--page ...] [--all-pages] [--type FRAME,TEXT] [--text <q>] [--raw]`
+- Screenshots (parallel binary export, PNG/JPG/SVG/PDF):
+  - `figma-png <out-dir> <node-id|figma-url|selection>... [--file ...] [--scale 2] [--max-dim 1600] [--format png|jpg|svg]`
+- Code & declarative builds:
+  - `figma-run <file.js | -> [-e '<code>'] [--file <key|alias|name|url>] [--page <name|id>] [--readonly] [--allow-remove] [--arg '<json>'] [--batch steps.json] [--raw]`
+  - Prefer `bridge.build(spec)`, `bridge.patch(node, spec)`, `bridge.audit(root)`, `bridge.rebind(root, { fills, strokes })`, `bridge.setMode(node, col, mode)`, `bridge.copyFrom(refId, targetParent)`, `bridge.bind(node, 'fill', 'BG / Raised')`, `bridge.text(node, str)`, `bridge.instantiate(name, { variants })`, `bridge.inspect(node)`, and `bridge.page(name)` inside jobs.
+- Multi-file routing: `--file` takes a file key, Figma URL, configured alias, or connected file-name substring. Omit `--file` when one file is open. List connected files with `figma-bridge files`.
+- Background safety: jobs never move the screen, selection, or viewport. Pass `--page <name|id>` or call `await bridge.page(name)` so new nodes land on the right page.
+- Guards: per-file `guard/<fileKey>.json` rules (`protectedIds`, `keepsExisting`, `readOnly`) are enforced pre-write. Exit 2 (`NOT_CONNECTED`) means the plugin is not open in Figma Desktop.

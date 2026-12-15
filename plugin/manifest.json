@@ -1,0 +1,15 @@
+{
+  "name": "Figma Bridge",
+  "id": "figma-bridge-dev",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "enablePrivatePluginApi": true,
+  "networkAccess": {
+    "allowedDomains": ["none"],
+    "devAllowedDomains": ["ws://localhost:38651"],
+    "reasoning": "Talks only to the local Figma Bridge relay on localhost."
+  }
+}
