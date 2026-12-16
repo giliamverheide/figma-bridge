@@ -18,6 +18,17 @@ CLI / AI agent ── figma-run / figma-png / figma-inspect / figma-audit / ...
 - **Undo isolation tip:** Figma's Plugin API shares one undo stack per open tab (there is no API to exclude plugin edits from undo). For 100% separate Cmd+Z history and zero main-thread contention while designing in parallel, run **Figma Bridge** in **Figma Beta** on the same file while you edit in regular **Figma Desktop** — bridge changes arrive as remote multiplayer updates.
 - **Pre-write safety guardrails:** a zero-closure Node Proxy blocks writes, moves, clones, and deletions on protected pages/nodes *before* reaching Figma — even in Figma's sealed plugin sandbox. Supports per-file read-only mode, `keepsExisting`, and pause/resume.
 
+## Performance
+
+Warm multi-run averages on a 15-page production file (see [`BENCHMARKS.md`](BENCHMARKS.md) for full distributions and methodology):
+
+| Operation | Bridge HTTP (avg, n=10) | Bridge CLI (avg, n=10) | Figma REST API (avg, n=3) | Speedup (CLI / HTTP) |
+|---|---:|---:|---:|---:|
+| Inspect 1 frame (depth 4) | **37.7 ms** | **118.6 ms** | 821.0 ms | **6.9× / 21.8×** |
+| Export 1 PNG `@1x` to disk | **21.4 ms** | **126.4 ms** | 1,437.9 ms | **11.4× / 67.2×** |
+| Export 5 PNGs `@1x` to disk | **72.8 ms** | **141.1 ms** | 4,309.2 ms | **30.5× / 59.2×** |
+| Read all tokens (cached) | **15.3 ms** | **108.0 ms** | *(Enterprise-only)* | — |
+
 ## Requirements
 
 - [Figma Desktop](https://www.figma.com/downloads/)
