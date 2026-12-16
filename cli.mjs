@@ -529,7 +529,7 @@ function parseBoolFlag(val, flag) {
   throw new UsageError(`${flag} expects on|off (or true|false)`);
 }
 
-const BRIDGE_USAGE = "usage: figma-bridge status [--file ...] | files [--project <name>] | default [<file>|clear] | start | stop | restart | selftest [--file ...] | pause [--file ...] | resume [--file ...] | guard [--file ...] [--add-id <id>] [--remove-id <id>] [--readonly on|off] [--keep-existing on|off] [--alias <name>] [--project <name>]";
+const BRIDGE_USAGE = "usage: figma-bridge status [--file ...] | files [--project <name>] | default [<file>|clear] | start | stop | restart | selftest [--file ...] | pause [--file ...] | resume [--file ...] | guard [--file ...] [--add-id <id>] [--remove-id <id>] [--readonly on|off] [--keep-existing on|off] [--auto-pause on|off] [--alias <name>] [--project <name>]";
 
 async function commandBridge(args) {
   const [sub, ...rest] = args;
@@ -635,12 +635,13 @@ async function commandBridge(args) {
   }
 
   if (sub === "guard") {
-    const { options } = parseArgs(rest, ["--file", "--readonly", "--keep-existing", "--project"], [], ["--add-id", "--remove-id", "--alias"]);
+    const { options } = parseArgs(rest, ["--file", "--readonly", "--keep-existing", "--auto-pause", "--project"], [], ["--add-id", "--remove-id", "--alias"]);
     const patch = {};
     if (options["--add-id"]) patch.addProtectedIds = options["--add-id"].map(normalizeId);
     if (options["--remove-id"]) patch.removeProtectedIds = options["--remove-id"].map(normalizeId);
     if (options["--readonly"] !== undefined) patch.readOnly = parseBoolFlag(options["--readonly"], "--readonly");
     if (options["--keep-existing"] !== undefined) patch.keepsExisting = parseBoolFlag(options["--keep-existing"], "--keep-existing");
+    if (options["--auto-pause"] !== undefined) patch.autoPause = parseBoolFlag(options["--auto-pause"], "--auto-pause");
     if (options["--project"] !== undefined) patch.project = options["--project"];
     if (options["--alias"]) patch.aliases = options["--alias"];
     return postRelay("/guard", { file: fileKey(options["--file"]), patch });

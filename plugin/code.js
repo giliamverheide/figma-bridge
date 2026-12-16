@@ -13,7 +13,7 @@
 //   selftest   {}
 "use strict";
 
-var BRIDGE_VERSION = "2.1.0";
+var BRIDGE_VERSION = "2.2.0";
 
 // All per-file rules (protectedIds, fixedIds, keepsExisting, readOnly) are pushed dynamically
 // from the relay's guard/<fileKey>.json, so the plugin works in any Figma file or project.
@@ -28,7 +28,15 @@ var fileConfig = {
   keepsExisting: false,
   readOnly: false,
   paused: false,
+  autoPause: true,
 };
+var AUTO_PAUSE_QUIET_MS = 1500;
+var AUTO_PAUSE_MAX_WAIT_MS = 20000;
+var PAINT_BREATH_WINDOW_MS = 3000;
+var FRAME_BUDGET_MS = 8;
+var lastUserActivityAt = 0;
+var waitingForUser = false;
+var statePostTimer = null;
 
 var FORBIDDEN_CODE = [
   { pattern: /restore[_\s]*version|revert[_\s]*version|restoreVersion|revertToVersion/i, why: "version restore is never allowed through the bridge" },
@@ -75,6 +83,7 @@ var loadedFonts = new Set();
 var tokenCache = null;
 var tokenCacheAt = 0;
 var TOKEN_CACHE_TTL_MS = 15000;
+var collectionsById = Object.create(null); // persists across tokenCache invalidations for setExplicitVariableModeForCollection shim
 var componentCache = null;
 
 // Compact floating bar by default; expands on click in ui.html.
@@ -101,6 +110,8 @@ function helloMessage() {
     keepsExisting: fileConfig.keepsExisting,
     readOnly: fileConfig.readOnly,
     paused: fileConfig.paused,
+    autoPause: fileConfig.autoPause,
+    waitingForUser: waitingForUser,
     reason: state.reason,
     guard: state.guard,
     ext: state.ext,
@@ -116,7 +127,28 @@ function helloMessage() {
 }
 
 function postState() {
+  if (statePostTimer) { clearTimeout(statePostTimer); statePostTimer = null; }
   postToUi({ type: "state", hello: helloMessage(), lastError: state.lastError });
+}
+
+function scheduleStatePost(delayMs) {
+  if (statePostTimer) return;
+  statePostTimer = setTimeout(function () {
+    statePostTimer = null;
+    postToUi({ type: "state", hello: helloMessage(), lastError: state.lastError });
+  }, delayMs || 250);
+}
+
+// Cooperative frame-budget yielder so large traversals and bulk writes never freeze Figma's UI.
+function makeYielder(budgetMs) {
+  var limit = budgetMs || FRAME_BUDGET_MS;
+  var sliceStart = Date.now();
+  return async function maybeYield() {
+    if (Date.now() - sliceStart >= limit) {
+      await sleep(0);
+      sliceStart = Date.now();
+    }
+  };
 }
 
 function unwrapNode(value) {
@@ -243,21 +275,26 @@ async function useProtectedIds(configIds) {
   }
   function stepIndex() {
     if (gen !== protectedIndexGen) return;
-    if (currentJob) { setTimeout(stepIndex, 20); return; }
-    var budget = 4000;
+    if (currentJob || (lastUserActivityAt && Date.now() - lastUserActivityAt < 1500)) {
+      setTimeout(stepIndex, 100);
+      return;
+    }
+    var startedAt = Date.now();
+    var budget = 1000;
     while (stack.length && budget > 0) {
       var n = stack.pop();
       protectedIdSet.add(n.id);
       budget -= 1;
+      if ((budget & 127) === 0 && Date.now() - startedAt >= FRAME_BUDGET_MS) break;
       if ("children" in n && n.children && n.children.length) {
         var ch = n.children;
         for (var i = 0; i < ch.length; i += 1) stack.push(ch[i]);
       }
     }
     state.guard.protectedNodes = protectedIdSet.size;
-    if (stack.length) setTimeout(stepIndex, 4);
+    if (stack.length) setTimeout(stepIndex, 16);
   }
-  setTimeout(stepIndex, 4);
+  setTimeout(stepIndex, 32);
 }
 
 // One-time lightweight prototype probe (kept for diagnostics & mock compatibility; the Node Proxy
@@ -372,45 +409,92 @@ function isDerivedChange(change) {
 
 function onDocumentChange(event) {
   var changes = event.documentChanges || [];
-  var invalidateComponents = false;
-  var invalidateTokens = false;
-  for (var i = 0; i < changes.length; i += 1) {
-    var change = changes[i];
-    if (change.type === "STYLE_CREATE" || change.type === "STYLE_DELETE" || change.type === "STYLE_PROPERTY_CHANGE") {
-      invalidateTokens = true;
-      continue;
-    }
-    if (change.type !== "CREATE" && change.type !== "DELETE" && change.type !== "PROPERTY_CHANGE") continue;
-    var node = change.node;
-    var nodeType = node && !node.removed ? node.type : undefined;
-    if (nodeType === "COMPONENT" || nodeType === "COMPONENT_SET" || change.type === "DELETE") {
-      invalidateComponents = true;
-    }
-    if (currentJob && change.origin === "LOCAL") {
-      if (currentJob.touched.size < 20000) currentJob.touched.add(change.id);
-      if (change.type === "CREATE" && node && !node.removed) {
-        markCreated(currentJob, node);
-        relocateCreated(currentJob, node);
+  var len = changes.length;
+  if (!len) return;
+
+  // Idle fast-path (no AI job running): NEVER call change.node or walk parents on thousands
+  // of component/variable cascade events — just track user activity and invalidate caches in O(1).
+  if (!currentJob && !zombie) {
+    var sawLocal = false;
+    if (len > 200) {
+      componentCache = null;
+      tokenCache = null;
+      for (var k = 0; k < 16 && k < len; k += 1) {
+        if (changes[k].origin === "LOCAL") { sawLocal = true; break; }
       }
-      if (change.type === "DELETE" && fileConfig.keepsExisting && !currentJob.allowRemove && !currentJob.created.has(change.id) && change.id.charAt(0) !== "I") {
-        if (currentJob.didMutate || REACHES_REAL_API.test(currentJob.code)) {
-          currentJob.violations.push({ type: "DELETE", id: change.id, why: "removed a node that existed before the job (--allow-remove not set)", properties: [] });
+    } else {
+      for (var m = 0; m < len; m += 1) {
+        var ch = changes[m];
+        if (ch.origin === "LOCAL") sawLocal = true;
+        if (ch.type === "STYLE_CREATE" || ch.type === "STYLE_DELETE" || ch.type === "STYLE_PROPERTY_CHANGE") {
+          tokenCache = null;
+        } else if (ch.type === "DELETE") {
+          componentCache = null;
+        } else if (ch.type === "CREATE") {
+          var cn = ch.node;
+          if (cn && !cn.removed && (cn.type === "COMPONENT" || cn.type === "COMPONENT_SET")) componentCache = null;
         }
       }
     }
-    var isRemoved = change.type === "DELETE" || !node || node.removed;
+    if (sawLocal) lastUserActivityAt = Date.now();
+    return;
+  }
+
+  // Active job fast-path: normal jobs run through the Node Proxy (which already blocks protected
+  // writes and existing-node removals pre-write). Only run full parent-walk backstop checks when
+  // the script references globals (proxy escape) or a timed-out zombie is still running.
+  var needsFullBackstop = Boolean(zombie || (currentJob && currentJob.reachesRealApi));
+  var needsRelocate = Boolean(currentJob && currentJob.page !== figma.currentPage);
+  var invalidateComponents = len > 200;
+  var invalidateTokens = false;
+
+  for (var i = 0; i < len; i += 1) {
+    var change = changes[i];
+    var ctype = change.type;
+    if (ctype === "STYLE_CREATE" || ctype === "STYLE_DELETE" || ctype === "STYLE_PROPERTY_CHANGE") {
+      invalidateTokens = true;
+      continue;
+    }
+    if (ctype !== "CREATE" && ctype !== "DELETE" && ctype !== "PROPERTY_CHANGE") continue;
+    if (ctype === "DELETE") invalidateComponents = true;
+
+    if (!needsFullBackstop) {
+      if (currentJob && change.origin === "LOCAL") {
+        if (currentJob.touched.size < 500) currentJob.touched.add(change.id);
+        if (ctype === "CREATE") {
+          var createdNode = change.node;
+          if (createdNode && !createdNode.removed) {
+            if (createdNode.type === "COMPONENT" || createdNode.type === "COMPONENT_SET") invalidateComponents = true;
+            markCreated(currentJob, createdNode);
+            if (needsRelocate) relocateCreated(currentJob, createdNode);
+          }
+        }
+      }
+      continue;
+    }
+
+    // Full backstop path (only for proxy-escaping scripts or timed-out zombies).
+    var node = change.node;
+    var nodeType = node && !node.removed ? node.type : undefined;
+    if (nodeType === "COMPONENT" || nodeType === "COMPONENT_SET") invalidateComponents = true;
+    if (currentJob && change.origin === "LOCAL") {
+      if (currentJob.touched.size < 20000) currentJob.touched.add(change.id);
+      if (ctype === "CREATE" && node && !node.removed) {
+        markCreated(currentJob, node);
+        if (needsRelocate) relocateCreated(currentJob, node);
+      }
+      if (ctype === "DELETE" && fileConfig.keepsExisting && !currentJob.allowRemove && !currentJob.created.has(change.id) && change.id.charAt(0) !== "I") {
+        currentJob.violations.push({ type: "DELETE", id: change.id, why: "removed a node that existed before the job (--allow-remove not set)", properties: [] });
+      }
+    }
+    var isRemoved = ctype === "DELETE" || !node || node.removed;
     var wasProtected = protectedIdSet.has(change.id);
     var isNowProtected = !isRemoved && isProtectedNode(node);
     if (isNowProtected) protectedIdSet.add(change.id);
     if (!wasProtected && !isNowProtected) continue;
     if (change.origin !== "LOCAL") continue;
-    var violation = { type: change.type, id: change.id, nodeType: nodeType, properties: change.properties || [] };
+    var violation = { type: ctype, id: change.id, nodeType: nodeType, properties: change.properties || [] };
     if (currentJob) {
-      // Read-only jobs cannot write through our proxy; ignore Figma page-load/layout reflows
-      // and concurrent user edits unless the job actually mutated or escaped the proxy.
-      if (!currentJob.didMutate && !REACHES_REAL_API.test(currentJob.code)) {
-        continue;
-      }
       if (isDerivedChange(violation)) currentJob.warnings.push(violation);
       else currentJob.violations.push(violation);
     } else if (zombie) {
@@ -471,9 +555,11 @@ function getGlobalNodeMethod(fnName) {
         if (isMoving && raw.type === "PAGE") markPlaced(ctx, uargs);
         if (ctx.touched.size < 20000) ctx.touched.add(raw.id);
       }
-      // Dynamic-page shim: allow passing a string collectionId to setExplicitVariableModeForCollection.
-      if (isSetMode && typeof uargs[0] === "string" && tokenCache && tokenCache.colById[uargs[0]]) {
-        uargs[0] = tokenCache.colById[uargs[0]];
+      // Dynamic-page shim: allow passing a string collectionId to setExplicitVariableModeForCollection
+      // using the persistent collectionsById map (survives tokenCache invalidations).
+      if (isSetMode && typeof uargs[0] === "string") {
+        var colObj = (tokenCache && tokenCache.colById[uargs[0]]) || collectionsById[uargs[0]];
+        if (colObj) uargs[0] = colObj;
       }
     } else if (isFinder && typeof uargs[0] === "function" && ctx) {
       var origCb = uargs[0];
@@ -596,6 +682,7 @@ function makeJobContext(job) {
     createdTop: [],
     proxyCache: new WeakMap(),
     code: typeof job.code === "string" ? job.code : "",
+    reachesRealApi: typeof job.code === "string" && REACHES_REAL_API.test(job.code),
     allowRemove: job.allowRemove === true,
     readOnly: Boolean(fileConfig.readOnly || job.readOnly),
     didMutate: false,
@@ -1067,7 +1154,10 @@ async function getTokenIndex(force) {
   var effectStyles = typeof figma.getLocalEffectStylesAsync === "function" ? await figma.getLocalEffectStylesAsync() : [];
 
   var colById = Object.create(null);
-  for (var c = 0; c < collections.length; c += 1) colById[collections[c].id] = collections[c];
+  for (var c = 0; c < collections.length; c += 1) {
+    colById[collections[c].id] = collections[c];
+    collectionsById[collections[c].id] = collections[c];
+  }
 
   var varById = Object.create(null);
   var varByName = Object.create(null);
@@ -1194,6 +1284,7 @@ async function dumpTokens(opts) {
 
 async function getComponentIndex(force) {
   if (!force && componentCache) return componentCache;
+  var maybeYield = makeYielder(FRAME_BUDGET_MS);
   var items = [];
   var byId = Object.create(null);
   var byKey = Object.create(null);
@@ -1202,10 +1293,12 @@ async function getComponentIndex(force) {
   for (var p = 0; p < pages.length; p += 1) {
     var page = pages[p];
     if (typeof page.loadAsync === "function") await page.loadAsync();
+    await maybeYield();
     var found = typeof page.findAllWithCriteria === "function"
       ? page.findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] })
       : page.findAll(function (n) { return n.type === "COMPONENT_SET" || n.type === "COMPONENT"; });
     for (var i = 0; i < found.length; i += 1) {
+      if ((i & 63) === 0) await maybeYield();
       var n = found[i];
       if (n.type === "COMPONENT" && n.parent && n.parent.type === "COMPONENT_SET") continue;
       var variants;
@@ -1586,8 +1679,10 @@ async function buildTree(ctx, spec, parentNode) {
 
   var namedIds = {};
   var count = 0;
+  var maybeYield = makeYielder(FRAME_BUDGET_MS);
 
   async function buildOne(item, parent) {
+    if ((count & 15) === 15) await maybeYield();
     var kind = String(item.type || "FRAME").toUpperCase();
     var node;
     if (kind === "FRAME") {
@@ -1637,6 +1732,47 @@ async function buildTree(ctx, spec, parentNode) {
 
   var root = await buildOne(spec, parentRaw);
   return { root: { id: root.id, type: root.type, name: root.name }, ids: namedIds, count: count };
+}
+
+// Time-sliced async node finder (prevents multi-second UI freezes on large files).
+async function findNodesAsync(ctx, query, rootNode) {
+  var q = typeof query === "string" ? { name: query } : (query || {});
+  var limit = q.limit || 100;
+  var types = q.type ? (Array.isArray(q.type) ? q.type : [q.type]) : null;
+  var nameLower = q.name ? String(q.name).toLowerCase() : null;
+  var textLower = q.text ? String(q.text).toLowerCase() : null;
+  var roots = rootNode ? [unwrapNode(rootNode)] : (q.allPages ? figma.root.children : [ctx.page]);
+  var results = [];
+  var maybeYield = makeYielder(FRAME_BUDGET_MS);
+  var visited = 0;
+
+  for (var r = 0; r < roots.length && results.length < limit; r += 1) {
+    var root = roots[r];
+    var pageName = pageOf(root) ? pageOf(root).name : root.name;
+    var stack = "children" in root ? root.children.slice().reverse() : [root];
+    while (stack.length && results.length < limit) {
+      if ((visited & 127) === 127) await maybeYield();
+      visited += 1;
+      var n = stack.pop();
+      if (q.visibleOnly && n.visible === false) continue;
+      var ok = true;
+      if (types && types.indexOf(n.type) === -1) ok = false;
+      if (ok && nameLower && (!n.name || n.name.toLowerCase().indexOf(nameLower) === -1)) ok = false;
+      if (ok && textLower && (n.type !== "TEXT" || !n.characters || n.characters.toLowerCase().indexOf(textLower) === -1)) ok = false;
+      if (ok) {
+        var entry = { id: n.id, type: n.type, name: n.name, page: pageName };
+        if (typeof n.width === "number") { entry.w = Math.round(n.width); entry.h = Math.round(n.height); }
+        if (n.type === "TEXT") entry.text = n.characters.slice(0, 120);
+        results.push(entry);
+      }
+      if ("children" in n && n.children && n.children.length) {
+        if (n.type === "INSTANCE" && n.visible === false) continue;
+        var ch = n.children;
+        for (var i = ch.length - 1; i >= 0; i -= 1) stack.push(ch[i]);
+      }
+    }
+  }
+  return results;
 }
 
 function findNodes(ctx, query, rootNode) {
@@ -1716,35 +1852,47 @@ async function auditTarget(ctx, rootOrId, opts) {
     }
   }
 
+  var maybeYield = makeYielder(FRAME_BUDGET_MS);
+  var prevSkip = figma.skipInvisibleInstanceChildren;
+  if (includeHidden) {
+    try { figma.skipInvisibleInstanceChildren = false; } catch (e) {}
+  }
   var stack = [raw];
-  while (stack.length) {
-    var n = stack.pop();
-    if (n.visible === false) {
-      hiddenNodes += 1;
-      if (!includeHidden) continue;
-    }
-    nodeCount += 1;
-    byType[n.type] = (byType[n.type] || 0) + 1;
-    if (n.type !== "PAGE" && n.type !== "DOCUMENT" && n.type !== "LINE" && typeof n.width === "number" && (n.width === 0 || n.height === 0)) {
-      if (zeroSizeNodes.length < 25) zeroSizeNodes.push({ id: n.id, type: n.type, name: n.name, w: n.width, h: n.height });
-    }
-    if ("fills" in n && n.fills !== figma.mixed) scanPaints(n.fills, unboundFills, n.id);
-    if ("strokes" in n && n.strokes !== figma.mixed) scanPaints(n.strokes, unboundStrokes, n.id);
-    if (n.type === "TEXT") {
-      if (!n.textStyleId) {
-        textWithoutStyle.count += 1;
-        if (textWithoutStyle.sampleIds.length < sampleLimit) textWithoutStyle.sampleIds.push(n.id);
+  try {
+    while (stack.length) {
+      if ((nodeCount & 127) === 127) await maybeYield();
+      var n = stack.pop();
+      if (n.visible === false) {
+        hiddenNodes += 1;
+        if (!includeHidden) continue;
       }
-      var fk = n.fontName && n.fontName !== figma.mixed ? (n.fontName.family + " / " + n.fontName.style) : "mixed";
-      var fe = fonts[fk];
-      if (!fe) fe = fonts[fk] = { count: 0, sizes: {} };
-      fe.count += 1;
-      if (typeof n.fontSize === "number") fe.sizes[n.fontSize] = true;
+      nodeCount += 1;
+      byType[n.type] = (byType[n.type] || 0) + 1;
+      if (n.type !== "PAGE" && n.type !== "DOCUMENT" && n.type !== "LINE" && typeof n.width === "number" && (n.width === 0 || n.height === 0)) {
+        if (zeroSizeNodes.length < 25) zeroSizeNodes.push({ id: n.id, type: n.type, name: n.name, w: n.width, h: n.height });
+      }
+      if ("fills" in n && n.fills !== figma.mixed) scanPaints(n.fills, unboundFills, n.id);
+      if ("strokes" in n && n.strokes !== figma.mixed) scanPaints(n.strokes, unboundStrokes, n.id);
+      if (n.type === "TEXT") {
+        if (!n.textStyleId) {
+          textWithoutStyle.count += 1;
+          if (textWithoutStyle.sampleIds.length < sampleLimit) textWithoutStyle.sampleIds.push(n.id);
+        }
+        var fk = n.fontName && n.fontName !== figma.mixed ? (n.fontName.family + " / " + n.fontName.style) : "mixed";
+        var fe = fonts[fk];
+        if (!fe) fe = fonts[fk] = { count: 0, sizes: {} };
+        fe.count += 1;
+        if (typeof n.fontSize === "number") fe.sizes[n.fontSize] = true;
+      }
+      if (n.type === "INSTANCE") instanceCount += 1;
+      if ("children" in n && n.children && n.children.length) {
+        var ch = n.children;
+        for (var c = ch.length - 1; c >= 0; c -= 1) stack.push(ch[c]);
+      }
     }
-    if (n.type === "INSTANCE") instanceCount += 1;
-    if ("children" in n && n.children && n.children.length) {
-      var ch = n.children;
-      for (var c = ch.length - 1; c >= 0; c -= 1) stack.push(ch[c]);
+  } finally {
+    if (includeHidden) {
+      try { figma.skipInvisibleInstanceChildren = prevSkip; } catch (e) {}
     }
   }
 
@@ -1828,8 +1976,12 @@ async function rebindSubtree(ctx, rootOrId, rules) {
     return true;
   }
 
+  var maybeYield = makeYielder(FRAME_BUDGET_MS);
+  var scanned = 0;
   var stack = [raw];
   while (stack.length) {
+    if ((scanned & 63) === 63) await maybeYield();
+    scanned += 1;
     var n = stack.pop();
     if (isProtectedNode(n)) { skippedProtected += 1; continue; }
     var did = false;
@@ -1921,6 +2073,18 @@ function makeBridgeHelpers(job, ctx) {
       };
     },
     find: function (query, root) { return findNodes(ctx, query, root); },
+    findAsync: function (query, root) { return findNodesAsync(ctx, query, root); },
+    yield: function (ms) { return sleep(ms || 0); },
+    each: async function (items, fn, budgetMs) {
+      var list = Array.isArray(items) ? items : Array.from(items || []);
+      var maybeYield = makeYielder(budgetMs || FRAME_BUDGET_MS);
+      var out = new Array(list.length);
+      for (var i = 0; i < list.length; i += 1) {
+        out[i] = await fn(list[i], i);
+        await maybeYield();
+      }
+      return out;
+    },
     inspect: function (nodeOrId, opts) { return inspectTarget(nodeOrId, opts); },
     audit: function (rootOrId, opts) { return auditTarget(ctx, rootOrId, opts); },
     rebind: function (rootOrId, rules) { return rebindSubtree(ctx, rootOrId, rules); },
@@ -2104,7 +2268,7 @@ async function runPng(job) {
   var format = String(job.format || "PNG").toUpperCase();
   if (format === "JPEG") format = "JPG";
   var useBinary = job.binary === true;
-  var concurrency = Math.max(1, Math.min(8, Number(job.concurrency || 4)));
+  var concurrency = Math.max(1, Math.min(8, Number(job.concurrency || 2)));
 
   // Resolve nodes and pre-load distinct pages in parallel.
   var nodes = await Promise.all(ids.map(function (id) { return figma.getNodeByIdAsync(id); }));
@@ -2231,7 +2395,7 @@ async function runComponents(job) {
 
 async function runFind(job, ctx) {
   if (job.page) await useJobPage(ctx, job.page);
-  var matches = findNodes(ctx, { name: job.query, type: job.filterType || job.nodeType, text: job.text, limit: job.limit || 100, allPages: Boolean(job.allPages), visibleOnly: Boolean(job.visibleOnly) });
+  var matches = await findNodesAsync(ctx, { name: job.query, type: job.filterType || job.nodeType, text: job.text, limit: job.limit || 100, allPages: Boolean(job.allPages), visibleOnly: Boolean(job.visibleOnly) });
   return { ok: true, result: { count: matches.length, nodes: matches } };
 }
 
@@ -2330,6 +2494,7 @@ async function runJob(job) {
   if (Array.isArray(job.fixedIds)) FIXED_IDS = job.fixedIds.slice();
   if (Array.isArray(job.guardIds)) await useProtectedIds(job.guardIds);
   if (typeof job.keepsExisting === "boolean") fileConfig.keepsExisting = job.keepsExisting;
+  if (typeof job.autoPause === "boolean") fileConfig.autoPause = job.autoPause;
 
   var outcome;
   if (job.file && job.file !== state.fileId && job.file !== state.fileKey) {
@@ -2338,6 +2503,29 @@ async function runJob(job) {
     var ctx = makeJobContext(job);
     var isReadKind = job.kind === "png" || job.kind === "inspect" || job.kind === "audit" || job.kind === "tokens" || job.kind === "components" || job.kind === "find" || job.kind === "selftest";
     if (isReadKind) ctx.readOnly = true;
+
+    // Anti-freeze: if the person is actively clicking/editing in Figma, let write jobs wait
+    // briefly until a natural pause (~1.5s), and give read jobs one 16ms frame breath to paint.
+    if (lastUserActivityAt) {
+      var sinceEdit = Date.now() - lastUserActivityAt;
+      if (!ctx.readOnly && fileConfig.autoPause && sinceEdit < AUTO_PAUSE_QUIET_MS) {
+        waitingForUser = true;
+        postState();
+        var waitStarted = Date.now();
+        try {
+          while (fileConfig.autoPause && (Date.now() - lastUserActivityAt) < AUTO_PAUSE_QUIET_MS && (Date.now() - waitStarted) < AUTO_PAUSE_MAX_WAIT_MS) {
+            var remaining = AUTO_PAUSE_QUIET_MS - (Date.now() - lastUserActivityAt);
+            await sleep(Math.max(50, Math.min(250, remaining)));
+          }
+        } finally {
+          waitingForUser = false;
+          postState();
+        }
+      } else if (sinceEdit < PAINT_BREATH_WINDOW_MS) {
+        await sleep(16);
+      }
+    }
+
     var before = isReadKind ? null : snapshotView();
     currentJob = ctx;
     try {
@@ -2408,7 +2596,10 @@ async function runJob(job) {
     }
 
     if (ctx.didMutate) {
-      if (/variables|Style/i.test(ctx.code)) tokenCache = null;
+      if (/variables|Style/i.test(ctx.code)) {
+        tokenCache = null;
+        setTimeout(function () { void getTokenIndex(false).catch(function () {}); }, 40);
+      }
       var recent = ctx.createdTop.length ? ctx.createdTop.slice(0, 12) : Array.from(ctx.touched).slice(0, 12);
       if (recent.length) state.lastTouched = recent;
     }
@@ -2473,6 +2664,8 @@ async function init() {
 
   state.reason = "loading pages";
   postState();
+  // Official Figma optimization: skip traversing hidden children inside component instances (5-10x faster).
+  try { figma.skipInvisibleInstanceChildren = true; } catch (e) {}
   await figma.loadAllPagesAsync();
   await useProtectedIds([]);
 
@@ -2490,8 +2683,8 @@ async function init() {
   state.guard.documentChange = true;
   if (typeof figma.on === "function") {
     try {
-      figma.on("selectionchange", function () { postState(); });
-      figma.on("currentpagechange", function () { postState(); });
+      figma.on("selectionchange", function () { lastUserActivityAt = Date.now(); scheduleStatePost(250); });
+      figma.on("currentpagechange", function () { lastUserActivityAt = Date.now(); scheduleStatePost(250); });
     } catch (e) {}
   }
 
@@ -2536,6 +2729,7 @@ figma.ui.onmessage = function (message) {
       if (typeof message.keepsExisting === "boolean") fileConfig.keepsExisting = message.keepsExisting;
       if (typeof message.readOnly === "boolean") fileConfig.readOnly = message.readOnly;
       if (typeof message.paused === "boolean") fileConfig.paused = message.paused;
+      if (typeof message.autoPause === "boolean") fileConfig.autoPause = message.autoPause;
       if (Array.isArray(message.guardIds)) await useProtectedIds(message.guardIds);
       postState();
     });
@@ -2606,6 +2800,7 @@ figma.ui.onmessage = function (message) {
     if (message.key === "readOnly") fileConfig.readOnly = Boolean(message.value);
     if (message.key === "keepsExisting") fileConfig.keepsExisting = Boolean(message.value);
     if (message.key === "paused") fileConfig.paused = Boolean(message.value);
+    if (message.key === "autoPause") fileConfig.autoPause = Boolean(message.value);
     postState();
   }
 };

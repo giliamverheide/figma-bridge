@@ -14,7 +14,8 @@ CLI / AI agent ── figma-run / figma-png / figma-inspect / figma-audit / ...
 - **Millisecond latency:** ~1ms reads inside Figma, zero post-job sleep on read-only operations, cross-job font/token/component caches, and Bun-powered CLI launchers (~7ms cold start, with Node fallback).
 - **Parallel zero-base64 exports:** `figma-png` exports multiple nodes in parallel and streams raw bytes over binary WebSocket frames straight to disk (PNG, JPG, SVG, PDF).
 - **Works in any file, project, or page:** open **Figma Bridge** in any Figma tab and it auto-registers. Route by file key, full Figma URL (including `/branch/` and `?node-id=`), alias, or file-name substring.
-- **Background-safe while you design:** jobs never switch your active page, zoom/pan your viewport, or overwrite your selection. A `◎` button in the floating bar jumps to the last AI edit only when you click it.
+- **Smooth while you design (anti-freeze):** O(1) idle `documentchange` fast-path, `skipInvisibleInstanceChildren = true`, ~8ms frame-budget time-slicing on traversals and bulk writes (`bridge.yield()` / `bridge.each()`), debounced selection IPC, and **Auto-pause while editing** (holds AI writes for 1.5s after your edits).
+- **Undo isolation tip:** Figma's Plugin API shares one undo stack per open tab (there is no API to exclude plugin edits from undo). For 100% separate Cmd+Z history and zero main-thread contention while designing in parallel, run **Figma Bridge** in **Figma Beta** on the same file while you edit in regular **Figma Desktop** — bridge changes arrive as remote multiplayer updates.
 - **Pre-write safety guardrails:** a zero-closure Node Proxy blocks writes, moves, clones, and deletions on protected pages/nodes *before* reaching Figma — even in Figma's sealed plugin sandbox. Supports per-file read-only mode, `keepsExisting`, and pause/resume.
 
 ## Requirements

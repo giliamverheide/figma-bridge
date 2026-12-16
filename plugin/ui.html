@@ -271,6 +271,13 @@
         </div>
         <input type="checkbox" id="chkKeepExisting" />
       </div>
+      <div class="toggle-row">
+        <div>
+          <div class="toggle-label">Auto-pause while editing</div>
+          <div class="toggle-hint">Hold AI writes for 1.5s after your edits to keep Figma smooth</div>
+        </div>
+        <input type="checkbox" id="chkAutoPause" checked />
+      </div>
       <div class="btn-grid">
         <button class="btn primary" id="btnProtectSel">+ Protect selection</button>
         <button class="btn" id="btnProtectPage">+ Protect page</button>
@@ -402,6 +409,8 @@
       statusText = "relay offline · retrying…";
     } else if (hello && hello.reason && hello.reason !== "ready") {
       statusText = hello.reason + "…";
+    } else if (hello && hello.waitingForUser) {
+      statusText = "waiting for your edit…";
     } else if (isRunning) {
       statusText = "running " + (statusInfo.runningLabel || statusInfo.running) + (statusInfo.queued ? " (+" + statusInfo.queued + ")" : "");
     } else if (isPaused) {
@@ -437,6 +446,7 @@
     if (hello) {
       $("chkReadOnly").checked = isRO;
       $("chkKeepExisting").checked = Boolean(hello.keepsExisting);
+      $("chkAutoPause").checked = hello.autoPause !== false;
     }
     $("fileCount").textContent = String((statusInfo.files || []).length);
 
@@ -553,6 +563,13 @@
     postMain({ type: "ui-set-flag", key: "keepsExisting", value: val });
     updateGuardConfig({ keepsExisting: val });
     showToast(val ? "Existing nodes protected" : "Allow removing existing");
+  };
+
+  $("chkAutoPause").onchange = function (e) {
+    var val = Boolean(e.target.checked);
+    postMain({ type: "ui-set-flag", key: "autoPause", value: val });
+    updateGuardConfig({ autoPause: val });
+    showToast(val ? "Auto-pause while editing on" : "Auto-pause while editing off");
   };
 
   $("btnProtectSel").onclick = function () {

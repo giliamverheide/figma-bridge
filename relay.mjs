@@ -15,7 +15,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-const VERSION = "2.1.0";
+const VERSION = "2.2.0";
 const PORT = Number(process.env.FIGMA_BRIDGE_PORT || 38651);
 const STATE_DIR = process.env.FIGMA_BRIDGE_STATE || path.join(import.meta.dir, "state");
 const TOKEN_FILE = path.join(STATE_DIR, "token");
@@ -161,6 +161,7 @@ function readGuardConfig(fileKey) {
     protectedIds: [],
     keepsExisting: false,
     readOnly: false,
+    autoPause: true,
     aliases: [],
     project: undefined,
     default: false,
@@ -175,6 +176,7 @@ function readGuardConfig(fileKey) {
       protectedIds,
       keepsExisting: typeof raw.keepsExisting === "boolean" ? raw.keepsExisting : false,
       readOnly: typeof raw.readOnly === "boolean" ? raw.readOnly : false,
+      autoPause: typeof raw.autoPause === "boolean" ? raw.autoPause : true,
       aliases: Array.isArray(raw.aliases) ? raw.aliases.filter((a) => typeof a === "string" && a) : [],
       project: typeof raw.project === "string" ? raw.project : undefined,
       name: typeof raw.name === "string" ? raw.name : undefined,
@@ -206,6 +208,7 @@ function writeGuardConfig(fileKey, patch) {
   next.protectedIds = [...idSet];
   if (typeof patch.keepsExisting === "boolean") next.keepsExisting = patch.keepsExisting;
   if (typeof patch.readOnly === "boolean") next.readOnly = patch.readOnly;
+  if (typeof patch.autoPause === "boolean") next.autoPause = patch.autoPause;
   if (typeof patch.project === "string") next.project = patch.project;
   if (Array.isArray(patch.aliases)) next.aliases = [...new Set(patch.aliases.filter((a) => typeof a === "string" && a))];
   if (typeof patch.paused === "boolean") {
@@ -213,7 +216,7 @@ function writeGuardConfig(fileKey, patch) {
     else pausedFiles.delete(fileKey);
   }
 
-  const hasDurableChange = ["protectedIds", "addProtectedIds", "removeProtectedIds", "keepsExisting", "readOnly", "project", "aliases"].some((k) => patch[k] !== undefined);
+  const hasDurableChange = ["protectedIds", "addProtectedIds", "removeProtectedIds", "keepsExisting", "readOnly", "autoPause", "project", "aliases"].some((k) => patch[k] !== undefined);
   if (hasDurableChange) {
     fs.mkdirSync(GUARD_DIR, { recursive: true, mode: 0o700 });
     const toWrite = {};
@@ -225,6 +228,7 @@ function writeGuardConfig(fileKey, patch) {
     toWrite.protectedIds = next.protectedIds;
     if (next.keepsExisting) toWrite.keepsExisting = true;
     if (next.readOnly) toWrite.readOnly = true;
+    if (next.autoPause === false) toWrite.autoPause = false;
     fs.writeFileSync(path.join(GUARD_DIR, `${safeGuardFileName(fileKey)}.json`), JSON.stringify(toWrite, null, 2) + "\n", { mode: 0o600 });
     const prev = fileRegistry.get(fileKey) || { key: fileKey, aliases: [] };
     fileRegistry.set(fileKey, { ...prev, key: fileKey, project: next.project ?? prev.project, aliases: next.aliases });
@@ -378,6 +382,7 @@ function pushConfigToPlugin(plugin) {
       guardIds: cfg.protectedIds,
       keepsExisting: cfg.keepsExisting,
       readOnly: cfg.readOnly,
+      autoPause: cfg.autoPause,
       paused: pausedFiles.has(file),
       diskVersion: getDiskPluginVersion(),
     }));
@@ -693,6 +698,7 @@ function pumpFile(file) {
       fixedIds: cfg.fixedIds,
       guardIds: cfg.protectedIds,
       keepsExisting: cfg.keepsExisting,
+      autoPause: cfg.autoPause,
       allowRemove: job.allowRemove,
     };
     // Note: keep outer message `type: "job"` intact!

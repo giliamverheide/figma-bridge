@@ -319,6 +319,28 @@ try {
     assert.match(badPng.json.error, /999:999.*no node/);
   });
 
+  await test("v2.2 anti-freeze: skipInvisibleInstanceChildren, bridge.yield/each/findAsync, persistent colById, autoPause toggle", async () => {
+    assert.equal(plugin.figma.skipInvisibleInstanceChildren, true, "skipInvisibleInstanceChildren enabled at startup");
+
+    const r = await run("await bridge.yield(); const out = await bridge.each([1,2,3], x => x * 2); const found = await bridge.findAsync({ name: 'Scratch', allPages: true }); return { out, found: found.length }");
+    assert.equal(r.code, 0, r.stdout);
+    assert.deepEqual(r.json.result.out, [2, 4, 6]);
+    assert.ok(r.json.result.found >= 1);
+
+    const vmut = await run("const f = figma.createFrame(); /* variables */ f.name = 'vmut'; return f.id", "--page", "Scratch");
+    assert.equal(vmut.code, 0, vmut.stdout);
+    const shimAfter = await run("const f = figma.createFrame(); f.setExplicitVariableModeForCollection('VariableCollectionId:1:1', '1:1'); return 'ok'", "--page", "Scratch");
+    assert.equal(shimAfter.code, 0, shimAfter.stdout);
+    assert.equal(shimAfter.json.result, "ok");
+
+    const off = await cli("figma-bridge", ["guard", "--file", "copy", "--auto-pause", "off"]);
+    assert.equal(off.code, 0, off.stdout);
+    assert.equal(off.json.guard.autoPause, false);
+    const on = await cli("figma-bridge", ["guard", "--file", "copy", "--auto-pause", "on"]);
+    assert.equal(on.code, 0, on.stdout);
+    assert.equal(on.json.guard.autoPause, true);
+  });
+
   const PROTECTED_BY_NAME = "const page = figma.root.children.find(p => p.name === 'Protected page'); const node = figma.currentPage.findAll(n => n.name === 'Protected node')[0];";
   for (const [name, code] of [
     ["rename protected page", "page.name = 'x'"],

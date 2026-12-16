@@ -1,6 +1,6 @@
 {
   "name": "figma-bridge",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "High-speed local Figma Plugin API bridge for AI agents and scripts — zero MCP or REST API rate limits.",
   "type": "module",
   "license": "MIT",
